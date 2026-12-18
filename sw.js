@@ -1,4 +1,4 @@
-const C='inkwell-v4',A=['./','index.html','manifest.json','icon-192.png','icon-512.png','icon.svg'];
+const C='inkwell-v3',A=['./','index.html','manifest.json','icon-192.png','icon-512.png','icon.svg'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>Promise.all(A.map(u=>c.add(u).catch(()=>{})))))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{

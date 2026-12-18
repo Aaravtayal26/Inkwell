@@ -119,12 +119,12 @@ input[type=text]{width:100%;box-sizing:border-box;padding:10px;border:1px solid 
   <div class="pp"><h2>Page type</h2><div class="row" id="sizes"></div><h2>Template</h2><div class="row" id="styles"></div><h2>Paper</h2><div class="row" id="papers"></div><h2>Line spacing</h2><div class="row"><input type="range" id="gap" min="20" max="64" aria-label="Line spacing"></div><div class="row"><button id="clear">Clear page</button><button id="del">Delete page</button></div></div>
   <div class="ex"><h2>Export</h2><div class="row"><button id="png">This page as PNG</button><button id="pdf">Notebook as PDF</button></div></div>
   <div class="in"><h2>Insert</h2><div class="row"><button id="insImg">Image</button><button id="insPdf">PDF</button></div><p class="hint">PDF import needs an internet connection to load the PDF reader.</p></div>
-  <div class="cl"><h2>Google Drive sync</h2><input type="text" id="cid" placeholder="Google OAuth client ID" aria-label="Google OAuth client ID"><div class="row" style="margin-top:8px"><button class="btn" id="syncB">Connect and sync</button><button id="autoB">Auto-sync</button></div><p class="hint" id="syncMsg" style="margin-bottom:14px"></p><p class="hint" id="storageMsg" style="margin-bottom:14px">Storage: checking…</p><h2>Backup file</h2><div class="row"><button id="bakB">Download backup</button><button id="resB">Restore backup</button></div></div>
+  <div class="cl"><h2>Google Drive sync</h2><input type="text" id="cid" placeholder="Google OAuth client ID" aria-label="Google OAuth client ID"><div class="row" style="margin-top:8px"><button class="btn" id="syncB">Connect and sync</button><button id="autoB">Auto-sync</button></div><p class="hint" id="syncMsg" style="margin-bottom:14px"></p><h2>Backup file</h2><div class="row"><button id="bakB">Download backup</button><button id="resB">Restore backup</button></div></div>
   <div class="cu"><h2>Toolbar position</h2><div class="row" id="pos"></div><h2>Visible tools</h2><div class="row" id="tvis"></div><h2>Accent colour</h2><div class="row" id="accs"></div><div class="row"><button id="theme">Light / dark</button><button id="dockT">Hide / show toolbar</button></div></div>
 </div>
 <div id="out"></div>
 <div id="toast"></div>
-<script type="module">
+<script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const uid=()=>Math.random().toString(36).slice(2);
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -161,61 +161,17 @@ const defSizes=Object.fromEntries(Object.keys(TOOLS).map(k=>[k,TOOLS[k].w]));
 let S={books:[],bk:null,tool:'ball',color:'#14181f',quick:['#14181f','#d92d20','#1971c2'],sizes:{...defSizes},finger:true,snapOn:true,ui:{d:'left',hide:[],acc:''},theme:'',rsC:true,rsW:true,cloud:{cid:'',auto:false,last:0},del:{}};
 const mkPage=o=>({bg:'lined',paper:'#ffffff',gap:36,size:'a4',...o,strokes:[],items:[]});
 const mkBook=(name,cover,tpl)=>({id:uid(),name,cover,cur:0,mod:Date.now(),pages:[mkPage(tpl)]});
-
-/* IndexedDB storage with safe one-time migration from localStorage. */
-const DB_NAME='inkwell-storage',DB_VERSION=1,DB_STORE='app';
-let db=null,storageMode='IndexedDB',writeQueue=Promise.resolve();
-function openInkwellDB(){return new Promise((resolve,reject)=>{
-  if(!('indexedDB' in window)){reject(new Error('IndexedDB is not supported'));return}
-  const req=indexedDB.open(DB_NAME,DB_VERSION);
-  req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(DB_STORE))req.result.createObjectStore(DB_STORE)};
-  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Could not open IndexedDB'));
-  req.onblocked=()=>reject(new Error('IndexedDB upgrade is blocked by another tab'));
-})}
-function idbGet(database,key){return new Promise((resolve,reject)=>{
-  const tx=database.transaction(DB_STORE,'readonly'),req=tx.objectStore(DB_STORE).get(key);
-  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Could not read IndexedDB'));
-})}
-function idbPut(database,key,value){return new Promise((resolve,reject)=>{
-  const tx=database.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(value,key);
-  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||new Error('Could not save to IndexedDB'));
-  tx.onabort=()=>reject(tx.error||new Error('IndexedDB save was aborted'));
-})}
-function readLegacyState(){try{
-  const d=JSON.parse(localStorage.getItem('inkwell-v2')||'null');if(d)return d;
-  const o=JSON.parse(localStorage.getItem('inkwell-v1')||'null');
-  if(o&&o.pages)return {books:[{id:uid(),name:'My notes',cover:COVERS[0],cur:o.cur||0,pages:o.pages.map(p=>({size:'a4',...p,items:p.items||[]}))}]};
-}catch(e){console.warn('Could not read legacy Inkwell data',e)}return null}
-try{
-  db=await openInkwellDB();
-  const saved=await idbGet(db,'state'),legacy=saved?null:readLegacyState();
-  if(saved)S={...S,...saved,sizes:{...defSizes,...saved.sizes},ui:{...S.ui,...saved.ui}};
-  else if(legacy){
-    S={...S,...legacy,sizes:{...defSizes,...legacy.sizes},ui:{...S.ui,...legacy.ui}};
-    await idbPut(db,'state',{...S,bk:null});
-    const verified=await idbGet(db,'state');
-    if(!verified||!Array.isArray(verified.books))throw new Error('Migration verification failed');
-    // Keep the old copy until the IndexedDB copy has been verified.
-    localStorage.removeItem('inkwell-v2');localStorage.removeItem('inkwell-v1');
-  }else await idbPut(db,'state',{...S,bk:null});
-  if(saved){try{localStorage.removeItem('inkwell-v2');localStorage.removeItem('inkwell-v1')}catch(e){}}
-}catch(e){
-  console.error('Inkwell IndexedDB setup failed:',e);db=null;storageMode='Legacy browser storage';
-  const legacy=readLegacyState();if(legacy)S={...S,...legacy,sizes:{...defSizes,...legacy.sizes},ui:{...S.ui,...legacy.ui}};
-}
+try{const d=JSON.parse(localStorage.getItem('inkwell-v2')||'null');
+  if(d){S={...S,...d,sizes:{...defSizes,...d.sizes},ui:{...S.ui,...d.ui}}}
+  else{const o=JSON.parse(localStorage.getItem('inkwell-v1')||'null');if(o&&o.pages)S.books.push({id:uid(),name:'My notes',cover:COVERS[0],cur:o.cur||0,pages:o.pages.map(p=>({size:'a4',...p,items:p.items||[]}))})}}catch(e){}
 S.bk=null;
 let saveT=0,gTok=null,gExp=0,syncT=0,syncing=false;
-function store(){
-  const snapshot=JSON.parse(JSON.stringify({...S,bk:null}));
-  if(db){writeQueue=writeQueue.catch(()=>{}).then(()=>idbPut(db,'state',snapshot));return writeQueue.catch(e=>{
-    console.error('IndexedDB save failed:',e);storageMode='Storage error';toast('Could not save notes. Download a backup now.');throw e;
-  })}
-  try{localStorage.setItem('inkwell-v2',JSON.stringify(snapshot));return Promise.resolve()}
-  catch(e){toast('Storage is full. Download a backup now.');return Promise.reject(e)}
-}
-const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>store().catch(()=>{}),400);autoSync()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(saveT);store().catch(()=>{})}});
-try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{})}catch(e){}
+function store(){try{localStorage.setItem('inkwell-v2',JSON.stringify({...S,bk:null}))}catch(e){toast('Storage is full. Export a PDF, then delete old pages')}}
+const save=()=>{clearTimeout(saveT);saveT=setTimeout(store,400);autoSync()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(saveT);store()}});
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.opacity=0,2000)}
+
 /* ---------- canvas ---------- */
 const cv=$('#cv'),cx=cv.getContext('2d'),cache=document.createElement('canvas'),cc=cache.getContext('2d'),stage=$('#stage');
 let dpr=1,v={s:1,ox:0,oy:0},cur=null,seenPen=false,sel=[],lasso=null,mv=null,erased=null,gest=null,holdT=0,hx=0,hy=0;
@@ -563,18 +519,6 @@ document.addEventListener('pointerup',()=>clearTimeout(tipT),true);
 const GS='https://www.googleapis.com/auth/drive.appdata',cmsg=t=>{$('#syncMsg').textContent=t};
 function cloudUI(){$('#cid').value=S.cloud.cid;$('#autoB').classList.toggle('on',S.cloud.auto);
   cmsg(S.cloud.last?'Last synced '+new Date(S.cloud.last).toLocaleString():'Not synced yet. Paste your client ID, then tap Connect and sync.')}
-async function updateStorageStatus(){
-  const el=$('#storageMsg');if(!el)return;
-  if(!db){el.textContent='Storage: '+storageMode+'. IndexedDB is unavailable in this browser.';return}
-  try{
-    const estimate=navigator.storage&&navigator.storage.estimate?await navigator.storage.estimate():null;
-    const persisted=navigator.storage&&navigator.storage.persisted?await navigator.storage.persisted():false;
-    if(estimate&&estimate.quota){
-      const used=(estimate.usage||0)/1048576,quota=estimate.quota/1048576;
-      el.textContent='Storage: IndexedDB · '+used.toFixed(1)+' MB used of about '+quota.toFixed(0)+' MB available'+(persisted?' · persistent':'');
-    }else el.textContent='Storage: IndexedDB (browser-managed larger quota).';
-  }catch(e){el.textContent='Storage: IndexedDB (browser-managed quota).'}
-}
 function gLoad(){return new Promise((res,rej)=>{if(window.google&&google.accounts)return res();const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=res;s.onerror=()=>rej(new Error('Could not reach Google. Check your internet connection.'));document.head.append(s)})}
 async function gAuth(){await gLoad();return new Promise((res,rej)=>{google.accounts.oauth2.initTokenClient({client_id:S.cloud.cid,scope:GS,
   callback:r=>{if(r.access_token){gTok=r.access_token;gExp=Date.now()+(r.expires_in-60)*1000;res()}else rej(new Error(r.error_description||r.error||'Sign-in failed'))},
@@ -595,13 +539,13 @@ async function syncNow(manual){if(!S.cloud.cid){cmsg('Paste your Google client I
   syncing=true;cmsg('Syncing…');
   try{if(!gTok||Date.now()>gExp)await gAuth();const id=await gFind();
     if(id){const r=await(await gf('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media')).json();if(merge(r))afterMerge()}
-    await gPut(id,{v:2,books:S.books,del:S.del});S.cloud.last=Date.now();await store();cloudUI();$('#syncB').textContent='Sync now'}
+    await gPut(id,{v:2,books:S.books,del:S.del});S.cloud.last=Date.now();store();cloudUI();$('#syncB').textContent='Sync now'}
   catch(e){cmsg(e.message||'Sync failed')}finally{syncing=false}}
 function autoSync(){if(S.cloud.auto&&S.cloud.cid&&gTok){clearTimeout(syncT);syncT=setTimeout(()=>syncNow(false),20000)}}
 const rf=document.createElement('input');rf.type='file';rf.accept='.json,application/json';
-rf.onchange=async()=>{const f=rf.files[0];rf.value='';if(!f)return;try{const d=JSON.parse(await f.text());if(!d.books)throw 0;const n=merge(d);await store();afterMerge();toast(n?'Backup restored':'Nothing new in that backup')}catch(e){toast('That file is not an Inkwell backup')}};
+rf.onchange=async()=>{const f=rf.files[0];rf.value='';if(!f)return;try{const d=JSON.parse(await f.text());if(!d.books)throw 0;const n=merge(d);store();afterMerge();toast(n?'Backup restored':'Nothing new in that backup')}catch(e){toast('That file is not an Inkwell backup')}};
 
-buildUI();applyUI();updateStorageStatus();
+buildUI();applyUI();
 $('#cid').oninput=e=>{S.cloud.cid=e.target.value.trim();save()};
 $('#syncB').onclick=()=>syncNow(true);
 $('#autoB').onclick=()=>{S.cloud.auto=!S.cloud.auto;cloudUI();save()};
